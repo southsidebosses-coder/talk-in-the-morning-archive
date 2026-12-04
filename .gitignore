@@ -1,0 +1,10 @@
+node_modules/
+dist/
+artifacts/
+seeds/
+.archive-token
+.wrangler/
+wrangler.local.jsonc
+.env
+.env.*
+!.env.example

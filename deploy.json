@@ -1,0 +1,12 @@
+{
+  "entrypoint": "index.js",
+  "compatibilityDate": "2026-11-11",
+  "modules": [
+    { "name": "index.js", "type": "esm", "path": "./worker/index.js" },
+    { "name": "feed.js", "type": "esm", "path": "./worker/feed.js" },
+    { "name": "archive.js", "type": "esm", "path": "./worker/archive.js" },
+    { "name": "feed-snapshot.js", "type": "esm", "path": "./worker/feed-snapshot.js" }
+  ],
+  "assetsDirectory": "./dist",
+  "spa": false
+}

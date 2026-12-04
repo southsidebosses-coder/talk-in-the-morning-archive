@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Listen to Talk In the Morning on Retro Country (KUKA) — the morning show podcast, streaming and downloading straight from the station."
+    />
+    <title>Talk In the Morning — Retro Country Mornings</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232c1e14'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23dfa63f' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23dfa63f'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="alternate"
+      type="application/rss+xml"
+      title="Talk In the Morning RSS feed"
+      href="https://radio.securenetsystems.net/dx/podcast_rss.cfm?stationCallSign=KUKA&amp;chId=2947"
+    />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#top">
+        <span class="brand-call">KUKA</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-name">Retro Country</span>
+      </a>
+      <nav class="topnav">
+        <a
+          id="live-link"
+          href="https://radio.securenetsystems.net/radio_player_large.cfm?stationCallSign=KUKA"
+          target="_blank"
+          rel="noreferrer"
+          >Listen live</a
+        >
+        <a
+          href="https://radio.securenetsystems.net/dx/podcast_rss.cfm?stationCallSign=KUKA&amp;chId=2947"
+          target="_blank"
+          rel="noreferrer"
+          >RSS</a
+        >
+      </nav>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Retro Country Mornings</p>
+          <h1 id="show-title">Talk In the&nbsp;Morning</h1>
+          <p class="lede" id="show-desc">
+            The morning show from Retro Country, saved for whenever you feel like
+            starting your day over.
+          </p>
+          <div class="hero-actions">
+            <button class="btn btn-primary" id="hero-play" type="button" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
+                <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+              </svg>
+              <span id="hero-play-label">Play latest episode</span>
+            </button>
+            <a
+              class="btn btn-ghost"
+              href="https://radio.securenetsystems.net/radio_player_large.cfm?stationCallSign=KUKA"
+              target="_blank"
+              rel="noreferrer"
+              >Listen live</a
+            >
+          </div>
+          <dl class="facts" id="facts">
+            <div><dt>Episodes</dt><dd id="fact-episodes">—</dd></div>
+            <div><dt>Latest</dt><dd id="fact-latest">—</dd></div>
+            <div><dt>Running time</dt><dd id="fact-runtime">—</dd></div>
+          </dl>
+        </div>
+
+        <div class="hero-art">
+          <div class="sunburst" aria-hidden="true"></div>
+          <img
+            id="show-cover"
+            src="https://cdnrf.securenetsystems.net/file_radio/stations_large/KUKA/podcasts/c2947/coverArt.png"
+            alt="Talk In the Morning on Retro Country cover art"
+            width="640"
+            height="640"
+          />
+        </div>
+      </section>
+
+      <section class="episodes" aria-labelledby="episodes-heading">
+        <div class="section-head">
+          <h2 id="episodes-heading">Episodes</h2>
+          <p id="episode-count">Loading the feed…</p>
+        </div>
+        <ol class="episode-list" id="episode-list"></ol>
+        <p class="empty" id="empty" hidden>
+          No episodes in the feed right now. Check back after the next show airs.
+        </p>
+      </section>
+    </main>
+
+    <footer class="sitefoot">
+      <p>
+        <strong>Talk In the Morning</strong> on Retro Country · KUKA. Audio and
+        artwork come from the station's own podcast feed.
+      </p>
+      <p class="foot-links">
+        <a
+          href="https://radio.securenetsystems.net/radio_player_large.cfm?stationCallSign=KUKA"
+          target="_blank"
+          rel="noreferrer"
+          >Station player</a
+        >
+        <a
+          href="https://radio.securenetsystems.net/dx/podcast_rss.cfm?stationCallSign=KUKA&amp;chId=2947"
+          target="_blank"
+          rel="noreferrer"
+          >RSS feed</a
+        >
+      </p>
+    </footer>
+
+    <div class="deck" id="player" hidden>
+      <div class="deck-seek">
+        <span class="time" id="current-time">0:00</span>
+        <input
+          id="seek"
+          type="range"
+          min="0"
+          max="100"
+          step="0.1"
+          value="0"
+          aria-label="Seek through the episode"
+        />
+        <span class="time" id="total-time">0:00</span>
+      </div>
+      <div class="deck-body">
+        <img class="deck-art" id="deck-art" alt="" width="52" height="52" />
+        <div class="deck-text">
+          <p class="deck-title" id="deck-title">Choose an episode</p>
+          <p class="deck-sub" id="deck-sub"></p>
+        </div>
+        <div class="deck-controls">
+          <button class="deck-btn" id="back" type="button" aria-label="Back 15 seconds">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M3.6 12a8.4 8.4 0 1 0 2.7-6.2" />
+              <path d="M3.2 4.2v4.6h4.6" />
+            </svg>
+            <span>15</span>
+          </button>
+          <button class="deck-btn deck-toggle" id="toggle" type="button" aria-label="Play">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-play">
+              <path d="M8.5 5.4v13.2L19 12z" fill="currentColor" />
+            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-pause">
+              <rect x="7" y="5" width="3.6" height="14" rx="1" fill="currentColor" />
+              <rect x="13.4" y="5" width="3.6" height="14" rx="1" fill="currentColor" />
+            </svg>
+          </button>
+          <button class="deck-btn" id="forward" type="button" aria-label="Forward 30 seconds">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M20.4 12a8.4 8.4 0 1 1-2.7-6.2" />
+              <path d="M20.8 4.2v4.6h-4.6" />
+            </svg>
+            <span>30</span>
+          </button>
+        </div>
+        <button class="speed" id="speed" type="button" aria-label="Playback speed">1×</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

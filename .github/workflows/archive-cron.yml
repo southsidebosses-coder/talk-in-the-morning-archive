@@ -1,0 +1,48 @@
+# Turnkey scheduler for the episode archive.
+#
+# GitHub runs this every 10 minutes (and on demand from the Actions tab). It
+# asks the deployed Worker to check the station feed and copy any new broadcast
+# into our R2 bucket, so new shows are captured even when nobody opens the app.
+#
+# The token is sent in the Authorization header, never in the URL.
+#
+# Setup is one step: add the repository secret
+#   Settings -> Secrets and variables -> Actions -> New repository secret
+#     Name:  ARCHIVE_TOKEN
+#     Value: the same token the site stores as ARCHIVE_TOKEN
+# (Optional: a repository variable ARCHIVE_URL overrides the site URL below.)
+
+name: Capture new broadcasts
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: archive-cron
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask the archive to check for a new show
+        env:
+          ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+          ARCHIVE_URL: ${{ vars.ARCHIVE_URL || 'https://talk-in-the-morning-ync34x.freebuff.site' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ARCHIVE_TOKEN}" ]; then
+            echo "::error::Add the ARCHIVE_TOKEN repository secret under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          curl -fsS --max-time 90 --retry 2 --retry-connrefused \
+            -X POST \
+            -H "authorization: Bearer ${ARCHIVE_TOKEN}" \
+            -H "accept: application/json" \
+            "${ARCHIVE_URL}/api/archive/cron"
