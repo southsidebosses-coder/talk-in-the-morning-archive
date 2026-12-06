@@ -1,8 +1,26 @@
 # Turnkey scheduler for the episode archive.
 #
-# GitHub runs this every 10 minutes (and on demand from the Actions tab). It
-# asks the deployed Worker to check the station feed and copy any new broadcast
+# Asks the deployed Worker to check the station feed and copy any new broadcast
 # into our R2 bucket, so new shows are captured even when nobody opens the app.
+#
+# Why these times, and not every ten minutes:
+#
+#   * The show posts at about 13:30 UTC, Monday to Friday, and the station keeps
+#     exactly one item — the next morning's post overwrites the file. So each
+#     episode only has to be caught *somewhere* in its ~24-hour window; the exact
+#     minute does not matter, and one successful run per window is enough.
+#   * GitHub does not honour short intervals. This workflow used to run on a
+#     */10 cron — 1,008 triggers a week — and still received only one scheduled
+#     run every 5-9 hours (8 runs in 62 hours, none on a ten-minute boundary),
+#     because GitHub drops and coalesces schedule events under load.
+#   * So the schedule places a few well-chosen pings instead of many: three that
+#     bracket the morning publish (a last chance before the overwrite, a ping a
+#     few minutes after the new item appears, and a same-day retry), one evening
+#     retry, and two daily safety nets. 34 runs a week, each of which can catch
+#     something the others cannot.
+#
+# All times are UTC. The station's 08:30 Eastern post lands at 13:30 UTC in
+# winter and 12:30 UTC in summer; the 12:45 and 13:35 pings bracket both.
 #
 # The token is sent in the Authorization header, never in the URL.
 #
@@ -16,7 +34,18 @@ name: Capture new broadcasts
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    # Last chance to grab the current episode before the next post replaces it.
+    - cron: '45 12 * * 1-5'
+    # A few minutes after the new show normally appears.
+    - cron: '35 13 * * 1-5'
+    # Retry a same-day capture that was slow, aborted or half-downloaded.
+    - cron: '20 15 * * 1-5'
+    # Evening retry, still inside the same 24-hour window.
+    - cron: '40 18 * * 1-5'
+    # Night and morning safety nets, every day: they cover a late publish, a
+    # delayed schedule event, and the weekend, when no show posts at all.
+    - cron: '20 23 * * *'
+    - cron: '20 6 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -35,7 +64,7 @@ jobs:
         env:
           ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
           ARCHIVE_URL: ${{ vars.ARCHIVE_URL || 'https://talk-in-the-morning-ync34x.freebuff.site' }}
-        run: |
+        run: |-
           set -euo pipefail
           if [ -z "${ARCHIVE_TOKEN}" ]; then
             echo "::error::Add the ARCHIVE_TOKEN repository secret under Settings -> Secrets and variables -> Actions."
@@ -54,7 +83,7 @@ jobs:
       - name: Fail when the archive has stalled
         env:
           ARCHIVE_URL: ${{ vars.ARCHIVE_URL || 'https://talk-in-the-morning-ync34x.freebuff.site' }}
-        run: |
+        run: |-
           set -euo pipefail
           feed=$(curl -fsS --max-time 45 --retry 2 --retry-connrefused "${ARCHIVE_URL}/api/feed")
           newest=$(printf '%s' "${feed}" | jq -r '[.episodes[] | select(.archived) | .publishedAt] | sort | last // empty')
