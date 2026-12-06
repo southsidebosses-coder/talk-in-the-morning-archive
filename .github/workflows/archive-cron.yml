@@ -46,3 +46,25 @@ jobs:
             -H "authorization: Bearer ${ARCHIVE_TOKEN}" \
             -H "accept: application/json" \
             "${ARCHIVE_URL}/api/archive/cron"
+
+      # The ping above succeeds even when nothing new is saved: a stalled source
+      # or repeated download failures still answer 200 with "added": []. This
+      # step makes that silence fail the run instead, so GitHub's failure
+      # notification reaches you.
+      - name: Fail when the archive has stalled
+        env:
+          ARCHIVE_URL: ${{ vars.ARCHIVE_URL || 'https://talk-in-the-morning-ync34x.freebuff.site' }}
+        run: |
+          set -euo pipefail
+          feed=$(curl -fsS --max-time 45 --retry 2 --retry-connrefused "${ARCHIVE_URL}/api/feed")
+          newest=$(printf '%s' "${feed}" | jq -r '[.episodes[] | select(.archived) | .publishedAt] | sort | last // empty')
+          if [ -z "${newest}" ]; then
+            echo "::error::The archive reports no saved episodes at all."
+            exit 1
+          fi
+          age=$(( ( $(date -u +%s) - $(date -u -d "${newest}" +%s) ) / 3600 ))
+          echo "Newest archived episode: ${newest} (${age}h old, alarm at 80h)"
+          if [ "${age}" -gt 80 ]; then
+            echo "::error::Nothing new archived for ${age}h. Capture has probably stalled — check the source feed and the /api/archive/cron response."
+            exit 1
+          fi

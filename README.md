@@ -115,6 +115,14 @@ secret under **Settings → Secrets and variables → Actions**:
 
 Optional repository variable: `ARCHIVE_URL` (defaults to the live URL above).
 
+The workflow also carries a **stall alarm**. The ping alone only fails on
+connection or auth errors — a station that stops publishing, or downloads that
+keep failing, still answers `200` with `"added": []`. So a second step reads
+`/api/feed` and fails the run when the newest archived episode is more than **80
+hours** old (roughly three missed weekday broadcasts, which tolerates the
+Friday-to-Monday gap) or when no episodes are saved at all. A stalled archive
+becomes an ordinary failed run and GitHub's failure notification.
+
 Run it by hand:
 
 ```sh
