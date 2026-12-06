@@ -106,14 +106,47 @@ well above a normal morning show (about 21 MB).
 
 ## Scheduled capture
 
-`.github/workflows/archive-cron.yml` runs every 10 minutes and on demand from the
-Actions tab, calling `POST /api/archive/cron` with the token in the
+`.github/workflows/archive-cron.yml` runs a few times a day and on demand from
+the Actions tab, calling `POST /api/archive/cron` with the token in the
 `authorization` header. To enable it in a fork or a new repo, add one repository
 secret under **Settings → Secrets and variables → Actions**:
 
 - `ARCHIVE_TOKEN` — the same token stored on the site.
 
 Optional repository variable: `ARCHIVE_URL` (defaults to the live URL above).
+
+### Why the schedule looks the way it does
+
+The show posts at about 13:30 UTC, Monday to Friday, and the station keeps
+exactly one item: the next morning's post overwrites the file. So each episode
+only has to be caught somewhere inside a ~24-hour window, and one successful run
+in that window is enough — the exact minute does not matter.
+
+GitHub's scheduler, though, does not honour short intervals. This workflow
+originally ran on `*/10` — 1,008 triggers a week — and the repository still
+received only **8 scheduled runs in 62 hours**, roughly one every 5–9 hours and
+none of them on a ten-minute boundary, because `schedule` events are delayed and
+dropped when Actions is busy. (The start of every hour is the worst time, which
+is why none of these pings land on `:00`.) More triggers buy nothing.
+
+So the schedule places a few pings where they can actually catch something —
+34 runs a week, none on the hour:
+
+| UTC | Days | Job |
+| --- | --- | --- |
+| 12:45 | Mon–Fri | Last chance to save the current episode before the next post replaces it |
+| 13:35 | Mon–Fri | A few minutes after the new show normally appears |
+| 15:20 | Mon–Fri | Retry a same-day capture that was slow or half-downloaded |
+| 18:40 | Mon–Fri | Evening retry, still inside the same window |
+| 23:20 | daily | Safety net for a late publish or a delayed schedule event |
+| 06:20 | daily | Morning safety net, and the only pings on Saturday and Sunday |
+
+Two pings bracket the publish because the station's 08:30 Eastern post is 13:30
+UTC in winter and 12:30 UTC in summer; 12:45 and 13:35 cover either.
+
+GitHub also silently disables scheduled workflows in a public repository after
+60 days without repository activity, so an occasional commit here is what keeps
+capture running.
 
 The workflow also carries a **stall alarm**. The ping alone only fails on
 connection or auth errors — a station that stops publishing, or downloads that
