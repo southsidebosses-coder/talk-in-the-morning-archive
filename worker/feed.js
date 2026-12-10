@@ -1,7 +1,4 @@
-import { snapshot } from './feed-snapshot.js'
-
-export const FEED_URL =
-  'https://radio.securenetsystems.net/dx/podcast_rss.cfm?stationCallSign=KUKA&chId=2947'
+import { snapshots } from './feed-snapshot.js'
 
 const ENTITIES = {
   amp: '&',
@@ -34,7 +31,7 @@ function unwrapCdata(value) {
 
 /** Plain text from an RSS fragment: unwrap CDATA, drop markup, decode entities. */
 function text(value) {
-  return decodeEntities(unwrapCdata(value).replace(/<[^>]*>/g, ' '))
+  return decodeEntities(unwrapCdata(value.replace(/<[^>]*>/g, ' ')))
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -91,7 +88,11 @@ function isoDate(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
-export function parseFeed(xml) {
+/**
+ * Parse the station's RSS. `accept` lets a show keep only the items that belong
+ * to it when the station publishes several shows into one channel.
+ */
+export function parseFeed(xml, { accept = null } = {}) {
   const items = xml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi) || []
   const seen = new Set()
   const episodes = []
@@ -103,7 +104,7 @@ export function parseFeed(xml) {
     if (!key || seen.has(key)) continue
     seen.add(key)
 
-    episodes.push({
+    const episode = {
       id: key,
       title: tag(item, 'title') || 'Untitled episode',
       description: tag(item, 'description'),
@@ -113,44 +114,49 @@ export function parseFeed(xml) {
       audioType: audio.type,
       image: imageFrom(item),
       publishedAt: isoDate(tag(item, 'pubDate')),
-    })
+    }
+    if (accept && !accept(episode)) continue
+    episodes.push(episode)
   }
 
   episodes.sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : -1))
 
   return {
     show: {
-      title: tag(xml, 'title') || 'Talk In the Morning on Retro Country',
+      title: tag(xml, 'title'),
       description: tag(xml, 'description'),
       cover: imageFrom(xml),
       link: tag(xml, 'link'),
-      feedUrl: FEED_URL,
     },
     episodes,
   }
 }
 
 /**
- * Read the live feed. If the station's RSS host is down or slow, fall back to
- * the snapshot captured at build time so the app still plays.
+ * Read one show's live feed. If the station's RSS host is down or slow, fall
+ * back to the snapshot captured at build time so the app still plays.
  */
-export async function getFeed({ timeoutMs = 8000 } = {}) {
+export async function getFeed(show, { timeoutMs = 8000 } = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    const response = await fetch(FEED_URL, {
+    const response = await fetch(show.feedUrl, {
       signal: controller.signal,
-      headers: { 'user-agent': 'RetroCountryPodcast/1.0 (+podcast player)', accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8' },
+      headers: {
+        'user-agent': 'RetroCountryPodcast/1.0 (+podcast player)',
+        accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+      },
       cf: { cacheTtl: 300, cacheEverything: true },
     })
     if (!response.ok) throw new Error(`Feed responded ${response.status}`)
 
-    const feed = parseFeed(await response.text())
-    if (!feed.episodes.length) throw new Error('Feed contained no episodes')
-    return { ...feed, source: 'live' }
+    const parsed = parseFeed(await response.text(), { accept: show.accepts })
+    if (!parsed.episodes.length) throw new Error('Feed contained no episodes')
+    return { ...parsed, source: 'live' }
   } catch (error) {
-    return { ...snapshot, source: 'snapshot' }
+    const fallback = snapshots[show.id] || { episodes: [] }
+    return { ...fallback, source: 'snapshot' }
   } finally {
     clearTimeout(timer)
   }
