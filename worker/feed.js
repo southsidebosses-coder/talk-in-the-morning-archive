@@ -31,7 +31,7 @@ function unwrapCdata(value) {
 
 /** Plain text from an RSS fragment: unwrap CDATA, drop markup, decode entities. */
 function text(value) {
-  return decodeEntities(unwrapCdata(value.replace(/<[^>]*>/g, ' ')))
+  return decodeEntities(unwrapCdata(value).replace(/<[^>]*>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim()
 }

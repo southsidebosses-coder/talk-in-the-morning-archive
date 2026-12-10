@@ -1,18 +1,20 @@
 // Episode archive: copy each broadcast into our own storage so listeners never
 // stream from the station's Icecast host, and keep a rolling week of shows.
 //
+// Every show has its own folder and its own index (see worker/shows.js), so a
+// failure in one never touches the other.
+//
 // The station overwrites one fixed file per episode and only ever exposes the
-// current item, so the archive can only grow forwards: every fetch of the feed
-// is a chance to capture the version that is live right now.
+// current item, so the archive can only grow forwards: every fetch of a feed is
+// a chance to capture the version that is live right now.
 
 export const RETAIN_DAYS = 7
-export const INDEX_KEY = 'archive/index.json'
-export const AUDIO_PREFIX = 'episodes/'
 
 const DAY_MS = 86_400_000
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000
 const ORPHAN_GRACE_MS = 60 * 60 * 1000
 const MAX_AUDIO_BYTES = 160 * 1024 * 1024
+const MAX_BOXES = 32
 const USER_AGENT = 'RetroCountryPodcastArchive/1.0 (+podcast archive)'
 
 const EMPTY_INDEX = () => ({ version: 1, updatedAt: '', lastCheck: '', attempts: {}, episodes: [] })
@@ -75,11 +77,11 @@ export function activeEntries(index, now = Date.now(), keep = new Set()) {
     .sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : -1))
 }
 
-export function entryFor(episode, { name, bytes, contentType, archivedAt }) {
+export function entryFor(episode, { show, name, bytes, contentType, archivedAt }) {
   const version = versionOf(episode)
   return {
     version,
-    key: `${AUDIO_PREFIX}${name}`,
+    key: `${show.audioPrefix}${name}`,
     name,
     title: episode.title,
     description: episode.description || '',
@@ -95,7 +97,7 @@ export function entryFor(episode, { name, bytes, contentType, archivedAt }) {
 }
 
 /** Merge saved copies with anything the live feed has that we have not captured yet. */
-export function mergeEpisodes(feed, index, now = Date.now()) {
+export function mergeEpisodes(feed, index, show, now = Date.now()) {
   const saved = activeEntries(index, now, versionSet(feed))
   const seen = new Set(saved.map((entry) => entry.version))
 
@@ -105,7 +107,7 @@ export function mergeEpisodes(feed, index, now = Date.now()) {
     description: entry.description,
     hosts: entry.hosts,
     durationSeconds: entry.durationSeconds,
-    audioUrl: `/audio/${entry.name}`,
+    audioUrl: `${show.audioPath}${entry.name}`,
     audioType: entry.contentType,
     image: entry.image,
     publishedAt: entry.publishedAt,
@@ -132,8 +134,8 @@ async function readJson(store, key) {
   }
 }
 
-export async function readIndex(store) {
-  const parsed = await readJson(store, INDEX_KEY)
+export async function readIndex(store, show) {
+  const parsed = await readJson(store, show.indexKey)
   if (!parsed || !Array.isArray(parsed.episodes)) return EMPTY_INDEX()
   return {
     ...EMPTY_INDEX(),
@@ -143,14 +145,68 @@ export async function readIndex(store) {
   }
 }
 
+// ---------- MP4 completeness ----------
+
+/** Read one top-level box header from storage: its size, header length and type. */
+async function boxAt(store, key, offset, total) {
+  const bytes = await store.slice(key, offset, Math.min(16, total - offset))
+  if (!bytes || bytes.byteLength < 8) return null
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let size = view.getUint32(0)
+  const type = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7])
+  let header = 8
+
+  if (size === 1) {
+    if (bytes.byteLength < 16) return null
+    size = Number(view.getBigUint64(8))
+    header = 16
+  } else if (size === 0) {
+    size = total - offset
+  }
+
+  return { size, header, type }
+}
+
+/**
+ * An MP4/M4A file is a chain of top-level boxes. A file that stopped uploading
+ * ends in the middle of a box, or misses the box that carries the audio, so
+ * walking the chain to the exact end of the stored object proves the copy is
+ * whole. A file cut short mid-download always fails this, even when its stored
+ * size happens to match what the server announced.
+ */
+export async function checkMp4(store, key, total) {
+  if (!total) return { ok: false, reason: 'empty file' }
+
+  const types = []
+  let offset = 0
+  for (let guard = 0; guard < MAX_BOXES && offset < total; guard += 1) {
+    const box = await boxAt(store, key, offset, total)
+    if (!box) return { ok: false, reason: 'truncated box header' }
+    if (!/[\x20-\x7e]{4}/.test(box.type)) return { ok: false, reason: 'not an MP4 box' }
+    if (box.size < box.header) return { ok: false, reason: 'box has no body' }
+    if (offset + box.size > total) return { ok: false, reason: 'last box runs past the end of the file' }
+    types.push(box.type)
+    offset += box.size
+  }
+
+  if (offset !== total) return { ok: false, reason: 'box chain does not reach the end of the file' }
+  if (types[0] !== 'ftyp') return { ok: false, reason: 'no ftyp box at the start' }
+  if (!types.includes('moov')) return { ok: false, reason: 'no moov box' }
+  if (!types.includes('mdat')) return { ok: false, reason: 'no mdat box' }
+  return { ok: true, types }
+}
+
+// ---------- capture ----------
+
 /** Download the live audio and write it to our storage. */
-export async function captureEpisode({ store, episode, now = Date.now() }) {
+export async function captureEpisode({ store, episode, show, now = Date.now() }) {
   const version = versionOf(episode)
   if (!version) throw new Error('episode has no version stamp')
   if (!episode.audioUrl) throw new Error('episode has no audio url')
 
   const name = audioName(episode)
-  const key = `${AUDIO_PREFIX}${name}`
+  const key = `${show.audioPrefix}${name}`
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 90_000)
@@ -174,7 +230,14 @@ export async function captureEpisode({ store, episode, now = Date.now() }) {
       throw new Error(`incomplete copy (${head.size}/${declared} bytes)`)
     }
 
+    const boxes = await checkMp4(store, key, head.size)
+    if (!boxes.ok) {
+      await store.remove(key)
+      throw new Error(`incomplete copy (${boxes.reason})`)
+    }
+
     return entryFor(episode, {
+      show,
       name,
       bytes: head.size,
       contentType,
@@ -186,7 +249,7 @@ export async function captureEpisode({ store, episode, now = Date.now() }) {
 }
 
 /** Drop entries past the retention window, and objects left behind by a failed run. */
-async function prune({ store, index, now, keep = new Set() }) {
+async function prune({ store, index, show, now, keep = new Set() }) {
   const removed = []
   const kept = []
   for (const entry of index.episodes) {
@@ -196,16 +259,16 @@ async function prune({ store, index, now, keep = new Set() }) {
     }
     removed.push(entry.name)
     try {
-      await store.remove(`${AUDIO_PREFIX}${entry.name}`)
+      await store.remove(`${show.audioPrefix}${entry.name}`)
     } catch {
       // the index entry goes either way; a stray object is swept below
     }
   }
   index.episodes = kept
 
-  const referenced = new Set(kept.map((entry) => `${AUDIO_PREFIX}${entry.name}`))
+  const referenced = new Set(kept.map((entry) => `${show.audioPrefix}${entry.name}`))
   try {
-    const objects = await store.list(AUDIO_PREFIX)
+    const objects = await store.list(show.audioPrefix)
     for (const object of objects) {
       if (referenced.has(object.key)) continue
       if (now - (object.uploaded || 0) < ORPHAN_GRACE_MS) continue
@@ -227,13 +290,13 @@ function trimAttempts(attempts, now) {
 }
 
 /**
- * Capture anything in the feed we do not have yet, prune the week, persist index.
- * Returns the fresh index so callers do not need a second read.
+ * Capture anything in one show's feed we do not have yet, prune its week and
+ * persist its index. Returns the fresh index so callers do not need a second read.
  */
-export async function syncArchive({ store, feed, now = Date.now(), force = false }) {
-  const index = await readIndex(store)
+export async function syncArchive({ store, feed, show, now = Date.now(), force = false }) {
+  const index = await readIndex(store, show)
   const keep = versionSet(feed)
-  const removed = await prune({ store, index, now, keep })
+  const removed = await prune({ store, index, show, now, keep })
   const added = []
 
   const pending = (feed?.episodes || []).filter(
@@ -248,10 +311,10 @@ export async function syncArchive({ store, feed, now = Date.now(), force = false
 
     index.attempts[version] = new Date(now).toISOString()
     try {
-      const entry = await captureEpisode({ store, episode, now })
+      const entry = await captureEpisode({ store, episode, show, now })
       index.episodes = index.episodes.filter((item) => item.version !== entry.version)
       index.episodes.unshift(entry)
-      added.push(entry)
+      added.push(entry.name)
     } catch {
       // keep the attempt stamp so a broken source is retried later, not per request
     }
@@ -262,26 +325,32 @@ export async function syncArchive({ store, feed, now = Date.now(), force = false
   index.attempts = trimAttempts(index.attempts, now)
   index.episodes = activeEntries(index, now, keep)
 
-  await store.write(INDEX_KEY, JSON.stringify(index), { contentType: 'application/json' })
+  await store.write(show.indexKey, JSON.stringify(index), { contentType: 'application/json' })
 
-  return { index, added: added.map((entry) => entry.name), removed }
+  return { index, added, removed }
 }
 
 /** Save an already-downloaded file (used once, to preserve a show before it rotates out). */
-export async function seedArchive({ store, episode, body, now = Date.now() }) {
-  const index = await readIndex(store)
+export async function seedArchive({ store, episode, show, body, now = Date.now() }) {
+  const index = await readIndex(store, show)
   const version = versionOf(episode)
   if (!version) throw new Error('seed episode has no version stamp')
 
   const name = audioName(episode)
-  const key = `${AUDIO_PREFIX}${name}`
+  const key = `${show.audioPrefix}${name}`
   const contentType = audioContentType(episode.audioType)
   await store.put(key, body, { contentType, length: body?.byteLength })
 
   const head = await store.head(key)
   if (!head || !head.size) throw new Error('seeded object is empty')
+  const boxes = await checkMp4(store, key, head.size)
+  if (!boxes.ok) {
+    await store.remove(key)
+    throw new Error(`seeded copy is incomplete (${boxes.reason})`)
+  }
 
   const entry = entryFor(episode, {
+    show,
     name,
     bytes: head.size,
     contentType,
@@ -290,7 +359,7 @@ export async function seedArchive({ store, episode, body, now = Date.now() }) {
 
   index.episodes = [entry, ...index.episodes.filter((item) => item.version !== version)]
   index.updatedAt = new Date(now).toISOString()
-  await store.write(INDEX_KEY, JSON.stringify(index), { contentType: 'application/json' })
+  await store.write(show.indexKey, JSON.stringify(index), { contentType: 'application/json' })
 
   return { entry, index }
 }
