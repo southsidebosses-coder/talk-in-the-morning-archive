@@ -183,7 +183,7 @@ export async function checkMp4(store, key, total) {
   for (let guard = 0; guard < MAX_BOXES && offset < total; guard += 1) {
     const box = await boxAt(store, key, offset, total)
     if (!box) return { ok: false, reason: 'truncated box header' }
-    if (!/[\x20-\x7e]{4}/.test(box.type)) return { ok: false, reason: 'not an MP4 box' }
+    if (!/^[\x20-\x7e]{4}$/.test(box.type)) return { ok: false, reason: 'not an MP4 box' }
     if (box.size < box.header) return { ok: false, reason: 'box has no body' }
     if (offset + box.size > total) return { ok: false, reason: 'last box runs past the end of the file' }
     types.push(box.type)
