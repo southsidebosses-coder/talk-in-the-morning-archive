@@ -117,6 +117,88 @@ button {
   border-color: var(--rust);
 }
 
+/* ---------- show picker ---------- */
+
+.shows {
+  padding: clamp(1.6rem, 4vw, 2.4rem) 0 0;
+}
+
+.shows-heading {
+  margin: 0 0 0.75rem;
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.show-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
+.show-tab {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+  padding: 0.6rem 1rem 0.6rem 0.6rem;
+  text-align: left;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.show-tab:hover {
+  background: rgba(255, 251, 242, 0.7);
+  border-color: var(--line-strong);
+}
+
+.show-tab.is-active {
+  background: var(--paper);
+  border-color: var(--line-strong);
+  box-shadow:
+    inset 3px 0 0 var(--rust),
+    0 12px 26px -22px rgba(44, 30, 20, 0.6);
+}
+
+.show-tab-art {
+  width: 3.2rem;
+  height: 3.2rem;
+  flex: 0 0 auto;
+  border-radius: 0.55rem;
+  object-fit: cover;
+  background: var(--cream-deep);
+}
+
+.show-tab-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.show-tab-name {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.show-tab-meta {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.show-tab.is-active .show-tab-meta {
+  color: var(--rust);
+}
+
 /* ---------- hero ---------- */
 
 main {
@@ -664,6 +746,10 @@ input[type='range']::-moz-range-thumb {
     grid-template-columns: minmax(0, 1fr);
     padding-top: 2.5rem;
     gap: 2.75rem;
+  }
+
+  .show-tab {
+    flex-basis: 100%;
   }
 
   .hero-art {

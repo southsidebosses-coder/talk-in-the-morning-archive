@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Listen to Talk In the Morning on Retro Country (KUKA) — the morning show podcast, streaming and downloading straight from the station."
+      content="Listen to Talk In the Morning and Larry Elizondo's Power Hour from Retro Country (KUKA), saved here so you can play them any time."
     />
-    <title>Talk In the Morning — Retro Country Mornings</title>
+    <title>Talk In the Morning — Retro Country Podcasts</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232c1e14'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23dfa63f' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23dfa63f'/%3E%3C/svg%3E"
@@ -41,6 +41,7 @@
           >Listen live</a
         >
         <a
+          id="rss-link"
           href="https://radio.securenetsystems.net/dx/podcast_rss.cfm?stationCallSign=KUKA&amp;chId=2947"
           target="_blank"
           rel="noreferrer"
@@ -50,9 +51,48 @@
     </header>
 
     <main id="top">
+      <section class="shows" aria-label="Choose a show">
+        <h2 class="shows-heading">Shows</h2>
+        <div class="show-tabs" id="show-tabs" role="group">
+          <button
+            class="show-tab is-active"
+            type="button"
+            data-show="morning"
+            aria-pressed="true"
+          >
+            <img
+              class="show-tab-art"
+              src="https://cdnrf.securenetsystems.net/file_radio/stations_large/KUKA/podcasts/c2947/coverArt.png"
+              alt=""
+              width="72"
+              height="72"
+              loading="lazy"
+            />
+            <span class="show-tab-text">
+              <span class="show-tab-name">Talk In the Morning</span>
+              <span class="show-tab-meta" id="tab-meta-morning">Morning show</span>
+            </span>
+          </button>
+          <button class="show-tab" type="button" data-show="power-hour" aria-pressed="false">
+            <img
+              class="show-tab-art"
+              src="https://cdnrf.securenetsystems.net/file_radio/stations_large/KUKA/podcasts/c3676/coverArt.jpg"
+              alt=""
+              width="72"
+              height="72"
+              loading="lazy"
+            />
+            <span class="show-tab-text">
+              <span class="show-tab-name">Larry Elizondo's Power Hour</span>
+              <span class="show-tab-meta" id="tab-meta-power-hour">Afternoon show</span>
+            </span>
+          </button>
+        </div>
+      </section>
+
       <section class="hero">
         <div class="hero-copy">
-          <p class="eyebrow">Retro Country Mornings</p>
+          <p class="eyebrow" id="show-eyebrow">Retro Country Mornings</p>
           <h1 id="show-title">Talk In the&nbsp;Morning</h1>
           <p class="lede" id="show-desc">
             The morning show from Retro Country, saved for whenever you feel like
@@ -106,8 +146,9 @@
 
     <footer class="sitefoot">
       <p>
-        <strong>Talk In the Morning</strong> on Retro Country · KUKA. Audio and
-        artwork come from the station's own podcast feed.
+        <strong>Talk In the Morning</strong> and <strong>Larry Elizondo's Power Hour</strong>
+        on Retro Country · KUKA. Audio and artwork come from the station's own
+        podcast feeds.
       </p>
       <p class="foot-links">
         <a
