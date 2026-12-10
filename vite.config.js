@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 import { createReadStream } from 'node:fs'
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { getFeed } from './worker/feed.js'
-import { mergeEpisodes, readIndex, syncArchive } from './worker/archive.js'
+import { RETAIN_DAYS, activeEntries, mergeEpisodes, readIndex, syncArchive } from './worker/archive.js'
+import { DEFAULT_SHOW, SHOWS, showById } from './worker/shows.js'
 
 const SEEDS = resolve(process.cwd(), 'seeds')
 
@@ -25,12 +26,24 @@ const diskStore = {
     if (length && buffer.byteLength !== length) throw new Error('short write')
   },
   head: (key) => stat(join(SEEDS, key)).then((info) => ({ size: info.size })).catch(() => null),
+  slice: async (key, offset, length) => {
+    const handle = await open(join(SEEDS, key), 'r').catch(() => null)
+    if (!handle) return null
+    try {
+      const buffer = Buffer.alloc(length)
+      const { bytesRead } = await handle.read(buffer, 0, length, offset)
+      return new Uint8Array(buffer.subarray(0, bytesRead))
+    } finally {
+      await handle.close()
+    }
+  },
   remove: (key) => unlink(join(SEEDS, key)).catch(() => {}),
   list: async (prefix) => {
-    const entries = await readdir(join(SEEDS, 'episodes')).catch(() => [])
+    const directory = join(SEEDS, prefix)
+    const entries = await readdir(directory).catch(() => [])
     const objects = []
     for (const name of entries) {
-      const info = await stat(join(SEEDS, 'episodes', name)).catch(() => null)
+      const info = await stat(join(directory, name)).catch(() => null)
       if (info?.isFile()) objects.push({ key: `${prefix}${name}`, uploaded: info.mtimeMs })
     }
     return objects
@@ -79,22 +92,30 @@ function sendAudio(req, res, file, size) {
   createReadStream(file).pipe(res)
 }
 
+function showFromSearch(search) {
+  const id = new URLSearchParams(search).get('show') || DEFAULT_SHOW
+  return showById(id)
+}
+
+const audioRoutes = [...SHOWS].sort((a, b) => b.audioPath.length - a.audioPath.length)
+
 function podcastArchive() {
   return {
     name: 'podcast-archive',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        const path = (req.url || '').split('?')[0]
+        const [path, search = ''] = (req.url || '').split('?')
 
         try {
-          if (path === '/audio/' || path.startsWith('/audio/')) {
-            const name = decodeURIComponent(path.slice('/audio/'.length))
-            if (!/^[a-z0-9][a-z0-9._-]*\.m4a$/i.test(name)) {
+          if (path.startsWith('/audio/')) {
+            const route = audioRoutes.find((show) => path.startsWith(show.audioPath))
+            const name = route ? decodeURIComponent(path.slice(route.audioPath.length)) : ''
+            if (!route || !/^[a-z0-9][a-z0-9._-]*\.m4a$/i.test(name)) {
               res.statusCode = 404
               res.end('Not found')
               return
             }
-            const file = join(SEEDS, 'episodes', name)
+            const file = join(SEEDS, route.audioPrefix, name)
             const info = await stat(file).catch(() => null)
             if (!info?.isFile()) {
               res.statusCode = 404
@@ -106,10 +127,16 @@ function podcastArchive() {
           }
 
           if (path === '/api/archive/check' || path === '/api/archive/cron') {
-            const feed = await getFeed()
+            const show = showFromSearch(search)
+            if (!show) {
+              sendJson(res, 400, { error: 'Unknown show' })
+              return
+            }
+            const feed = await getFeed(show)
             const { index, added, removed } = await syncArchive({
               store: diskStore,
               feed,
+              show,
               force: path === '/api/archive/check',
             })
             sendJson(res, 200, { added, removed, saved: index.episodes.length, checkedAt: index.lastCheck })
@@ -117,18 +144,36 @@ function podcastArchive() {
           }
 
           if (path === '/api/feed') {
-            const feed = await getFeed()
-            const index = await readIndex(diskStore)
+            const show = showFromSearch(search)
+            if (!show) {
+              sendJson(res, 400, { error: 'Unknown show' })
+              return
+            }
+            const feed = await getFeed(show)
+            const index = await readIndex(diskStore, show)
+            const newest = activeEntries(index)[0]
             sendJson(res, 200, {
-              show: feed.show,
-              episodes: mergeEpisodes(feed, index),
+              show: {
+                id: show.id,
+                title: show.title,
+                shortTitle: show.shortTitle,
+                eyebrow: show.eyebrow,
+                description: show.description,
+                cover: show.cover,
+                link: feed.show?.link || '',
+                feedUrl: show.feedUrl,
+              },
+              episodes: mergeEpisodes(feed, index, show),
               source: feed.source || 'live',
               archive: {
-                retentionDays: 7,
-                saved: index.episodes.length,
+                retentionDays: RETAIN_DAYS,
+                saved: activeEntries(index).length,
                 stored: index.episodes.length,
                 pending: 0,
                 enabled: true,
+                stallHours: show.stallHours,
+                newestArchivedAt: newest?.publishedAt || '',
+                stalled: false,
               },
             })
             return
