@@ -1,26 +1,30 @@
 # Turnkey scheduler for the episode archive.
 #
-# Asks the deployed Worker to check the station feed and copy any new broadcast
+# Asks the deployed Worker to check the station feeds and copy any new broadcast
 # into our R2 bucket, so new shows are captured even when nobody opens the app.
+# One ping captures both shows: the Worker syncs every show in worker/shows.js.
 #
 # Why these times, and not every ten minutes:
 #
-#   * The show posts at about 13:30 UTC, Monday to Friday, and the station keeps
-#     exactly one item — the next morning's post overwrites the file. So each
-#     episode only has to be caught *somewhere* in its ~24-hour window; the exact
-#     minute does not matter, and one successful run per window is enough.
+#   * Talk In the Morning posts at about 13:30 UTC, Monday to Friday, and
+#     Larry Elizondo's Power Hour at about 15:30 UTC, Monday to Friday. The
+#     station keeps exactly one item per show — the next post overwrites the
+#     file. So each episode only has to be caught *somewhere* in its ~24-hour
+#     window; the exact minute does not matter, and one successful run per
+#     window is enough.
 #   * GitHub does not honour short intervals. This workflow used to run on a
 #     */10 cron — 1,008 triggers a week — and still received only one scheduled
 #     run every 5-9 hours (8 runs in 62 hours, none on a ten-minute boundary),
 #     because GitHub drops and coalesces schedule events under load.
-#   * So the schedule places a few well-chosen pings instead of many: three that
-#     bracket the morning publish (a last chance before the overwrite, a ping a
-#     few minutes after the new item appears, and a same-day retry), one evening
-#     retry, and two daily safety nets. 34 runs a week, each of which can catch
-#     something the others cannot.
+#   * So the schedule places a few well-chosen pings instead of many: a last
+#     chance before the morning overwrite, a ping just after each publish, an
+#     evening retry, and two daily safety nets. 34 runs a week, each of which
+#     can catch something the others cannot.
 #
-# All times are UTC. The station's 08:30 Eastern post lands at 13:30 UTC in
-# winter and 12:30 UTC in summer; the 12:45 and 13:35 pings bracket both.
+# All times are UTC. The morning show's 07:30 Central post is 13:30 UTC in
+# winter and 12:30 UTC in summer; 12:45 and 13:35 bracket both. The Power Hour
+# posts after its 07:30-09:30 Central slot, about 15:30 UTC in winter and 14:30
+# in summer, so 15:40 covers winter and 13:35 covers summer.
 #
 # The token is sent in the Authorization header, never in the URL.
 #
@@ -34,13 +38,15 @@ name: Capture new broadcasts
 
 on:
   schedule:
-    # Last chance to grab the current episode before the next post replaces it.
+    # Last chance to grab the morning episode before the next post replaces it,
+    # and the summer-time check for the Power Hour.
     - cron: '45 12 * * 1-5'
-    # A few minutes after the new show normally appears.
+    # A few minutes after the morning show appears (summer and winter), and
+    # after the Power Hour in summer.
     - cron: '35 13 * * 1-5'
-    # Retry a same-day capture that was slow, aborted or half-downloaded.
-    - cron: '20 15 * * 1-5'
-    # Evening retry, still inside the same 24-hour window.
+    # A few minutes after the Power Hour appears in winter.
+    - cron: '40 15 * * 1-5'
+    # Evening retry, still inside the same 24-hour windows.
     - cron: '40 18 * * 1-5'
     # Night and morning safety nets, every day: they cover a late publish, a
     # delayed schedule event, and the weekend, when no show posts at all.
@@ -79,21 +85,29 @@ jobs:
       # The ping above succeeds even when nothing new is saved: a stalled source
       # or repeated download failures still answer 200 with "added": []. This
       # step makes that silence fail the run instead, so GitHub's failure
-      # notification reaches you.
-      - name: Fail when the archive has stalled
+      # notification reaches you. Each show has its own limit, served by
+      # /api/feed so the rule lives in one place (worker/shows.js).
+      - name: Fail when an archive has stalled
         env:
           ARCHIVE_URL: ${{ vars.ARCHIVE_URL || 'https://talk-in-the-morning-ync34x.freebuff.site' }}
         run: |-
           set -euo pipefail
-          feed=$(curl -fsS --max-time 45 --retry 2 --retry-connrefused "${ARCHIVE_URL}/api/feed")
-          newest=$(printf '%s' "${feed}" | jq -r '[.episodes[] | select(.archived) | .publishedAt] | sort | last // empty')
-          if [ -z "${newest}" ]; then
-            echo "::error::The archive reports no saved episodes at all."
-            exit 1
-          fi
-          age=$(( ( $(date -u +%s) - $(date -u -d "${newest}" +%s) ) / 3600 ))
-          echo "Newest archived episode: ${newest} (${age}h old, alarm at 80h)"
-          if [ "${age}" -gt 80 ]; then
-            echo "::error::Nothing new archived for ${age}h. Capture has probably stalled — check the source feed and the /api/archive/cron response."
-            exit 1
-          fi
+          failed=0
+          for show in morning power-hour; do
+            feed=$(curl -fsS --max-time 45 --retry 2 --retry-connrefused "${ARCHIVE_URL}/api/feed?show=${show}")
+            newest=$(printf '%s' "${feed}" | jq -r '[.episodes[] | select(.archived) | .publishedAt] | sort | last // empty')
+            limit=$(printf '%s' "${feed}" | jq -r '.archive.stallHours // 80')
+            label=$(printf '%s' "${feed}" | jq -r '.show.shortTitle // .show.title // "'"${show}"'"')
+            if [ -z "${newest}" ]; then
+              echo "::error::${label}: the archive reports no saved episodes at all."
+              failed=1
+              continue
+            fi
+            age=$(( ( $(date -u +%s) - $(date -u -d "${newest}" +%s) ) / 3600 ))
+            echo "${label}: newest archived episode ${newest} (${age}h old, alarm at ${limit}h)"
+            if [ "${age}" -gt "${limit}" ]; then
+              echo "::error::${label}: nothing new archived for ${age}h (alarm at ${limit}h). Capture has probably stalled — check the source feed and the /api/archive/cron response."
+              failed=1
+            fi
+          done
+          exit "${failed}"
