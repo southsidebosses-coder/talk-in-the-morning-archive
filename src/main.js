@@ -4,13 +4,17 @@ const audio = new Audio()
 audio.preload = 'metadata'
 
 const PLAY_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>`
+const PAUSE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.6" height="14" rx="1" fill="currentColor"/><rect x="13.4" y="5" width="3.6" height="14" rx="1" fill="currentColor"/></svg>`
 const RATES = [1, 1.25, 1.5, 2]
 
 const els = {
+  tabs: document.querySelector('#show-tabs'),
+  eyebrow: document.querySelector('#show-eyebrow'),
   title: document.querySelector('#show-title'),
   desc: document.querySelector('#show-desc'),
   cover: document.querySelector('#show-cover'),
   live: document.querySelector('#live-link'),
+  rss: document.querySelector('#rss-link'),
   heroPlay: document.querySelector('#hero-play'),
   factEpisodes: document.querySelector('#fact-episodes'),
   factLatest: document.querySelector('#fact-latest'),
@@ -31,8 +35,10 @@ const els = {
   total: document.querySelector('#total-time'),
 }
 
-let episodes = []
-let archiveInfo = null
+// One entry per show: the feed it answered with plus its episode list.
+const shows = new Map()
+let current = 'morning'
+let playing = ''
 let activeIndex = -1
 let rateIndex = 0
 let scrubbing = false
@@ -72,9 +78,14 @@ const dateLabel = (iso) => {
 const escape = (value = '') =>
   value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 
+const shown = (id) => shows.get(id) || null
+const episodesFor = (id) => shown(id)?.episodes || []
+const currentEpisodes = () => episodesFor(current)
+const activeRow = () => (playing === current ? activeIndex : -1)
+
 function duration() {
   if (Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration
-  return episodes[activeIndex]?.durationSeconds || 0
+  return episodesFor(playing)[activeIndex]?.durationSeconds || 0
 }
 
 function paintProgress() {
@@ -93,32 +104,33 @@ function setSeekBounds() {
 }
 
 function markActive() {
+  const active = activeRow()
   rows.forEach((row, index) => {
-    const isActive = index === activeIndex
+    const isActive = index === active
     row.setAttribute('aria-current', String(isActive))
-    row.querySelector('.row-play').innerHTML = isActive && !audio.paused
-      ? `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.6" height="14" rx="1" fill="currentColor"/><rect x="13.4" y="5" width="3.6" height="14" rx="1" fill="currentColor"/></svg>`
-      : PLAY_ICON
+    row.querySelector('.row-play').innerHTML = isActive && !audio.paused ? PAUSE_ICON : PLAY_ICON
     row.querySelector('.now-pill').hidden = !isActive
   })
 }
 
 function updateDeck() {
-  const episode = episodes[activeIndex]
+  const episode = episodesFor(playing)[activeIndex]
   if (!episode) return
   els.deckTitle.textContent = episode.title
   els.deckSub.textContent = [episode.hosts, dateLabel(episode.publishedAt)].filter(Boolean).join(' · ')
-  if (episode.image) els.deckArt.src = episode.image
+  const art = episode.image || shown(playing)?.feed.show.cover
+  if (art) els.deckArt.src = art
   els.deckArt.alt = `Artwork for ${episode.title}`
 }
 
 function reflectPlayState() {
-  const playing = !audio.paused && activeIndex >= 0
-  els.toggle.classList.toggle('is-playing', playing)
-  els.toggle.setAttribute('aria-label', playing ? 'Pause' : 'Play')
-  els.heroPlay.querySelector('span').textContent = playing
+  const isPlaying = !audio.paused && activeIndex >= 0
+  const onCurrentShow = playing === current
+  els.toggle.classList.toggle('is-playing', isPlaying)
+  els.toggle.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play')
+  els.heroPlay.querySelector('span').textContent = isPlaying && onCurrentShow
     ? 'Pause episode'
-    : activeIndex === 0
+    : onCurrentShow && activeIndex === 0
       ? 'Resume episode'
       : 'Play latest episode'
   markActive()
@@ -127,25 +139,28 @@ function reflectPlayState() {
 
 function updateMediaSession() {
   if (!('mediaSession' in navigator) || activeIndex < 0) return
-  const episode = episodes[activeIndex]
+  const episode = episodesFor(playing)[activeIndex]
+  if (!episode) return
+  const show = shown(playing)?.feed.show
   navigator.mediaSession.metadata = new MediaMetadata({
     title: episode.title,
     artist: episode.hosts || 'Retro Country',
-    album: 'Talk In the Morning',
+    album: show?.shortTitle || show?.title || 'Retro Country',
     artwork: episode.image ? [{ src: episode.image, sizes: '512x512' }] : [],
   })
   navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing'
 }
 
-function playIndex(index) {
-  const episode = episodes[index]
+function playIndex(showId, index) {
+  const episode = episodesFor(showId)[index]
   if (!episode) return
-  if (index === activeIndex) {
+  if (showId === playing && index === activeIndex) {
     if (audio.paused) audio.play().catch(() => {})
     else audio.pause()
     return
   }
 
+  playing = showId
   activeIndex = index
   audio.src = episode.audioUrl
   audio.playbackRate = RATES[rateIndex]
@@ -168,9 +183,61 @@ function step(seconds) {
   paintProgress()
 }
 
+function renderTabs() {
+  for (const tab of els.tabs.querySelectorAll('.show-tab')) {
+    const id = tab.dataset.show
+    const isActive = id === current
+    tab.classList.toggle('is-active', isActive)
+    tab.setAttribute('aria-pressed', String(isActive))
+
+    const meta = tab.querySelector('.show-tab-meta')
+    const data = shown(id)
+    if (!data) {
+      if (meta.dataset.state !== 'error') meta.textContent = 'Loading…'
+      continue
+    }
+    if (data.error) {
+      meta.dataset.state = 'error'
+      meta.textContent = 'Feed unavailable'
+      continue
+    }
+    delete meta.dataset.state
+    const saved = data.archive?.saved || 0
+    meta.textContent = data.episodes.length
+      ? `${data.episodes.length} ${data.episodes.length === 1 ? 'episode' : 'episodes'}${saved ? ` · ${saved} saved` : ''}`
+      : 'Nothing published yet'
+  }
+}
+
+function renderShow() {
+  const data = shown(current)
+  const feed = data?.feed
+  const show = feed?.show
+
+  els.eyebrow.textContent = show?.eyebrow || (current === 'power-hour' ? 'Retro Country Afternoons' : 'Retro Country Mornings')
+  const title = show?.shortTitle || show?.title || (current === 'power-hour' ? "Larry Elizondo's Power Hour" : 'Talk In the Morning')
+  els.title.textContent = title
+  els.desc.textContent = show?.description || ''
+
+  if (show?.cover) els.cover.src = show.cover
+  els.cover.alt = `${title} cover art`
+  if (show?.link) els.live.href = show.link
+  if (show?.feedUrl) els.rss.href = show.feedUrl
+
+  document.title = `${title} — Retro Country Podcasts`
+
+  const episodes = currentEpisodes()
+  els.factEpisodes.textContent = data ? String(episodes.length) : '—'
+  const latest = episodes[0]
+  els.factLatest.textContent = latest ? dateLabel(latest.publishedAt) : '—'
+  els.factRuntime.textContent = latest ? runtime(latest.durationSeconds) : '—'
+}
+
 function renderEpisodes() {
   els.list.textContent = ''
   rows = []
+
+  const episodes = currentEpisodes()
 
   episodes.forEach((episode, index) => {
     const item = document.createElement('li')
@@ -190,44 +257,57 @@ function renderEpisodes() {
       </span>
       <span class="row-length">${episode.durationSeconds ? clock(episode.durationSeconds) : '—'}</span>
     `
-    row.addEventListener('click', () => playIndex(index))
+    row.addEventListener('click', () => playIndex(current, index))
     item.append(row)
     els.list.append(item)
     rows.push(row)
   })
 
-  const saved = archiveInfo?.saved || 0
-  els.count.textContent = episodes.length
-    ? `${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'}${saved ? ` · ${saved} saved here` : ''}`
-    : 'Nothing published yet'
-  els.empty.hidden = episodes.length > 0
-  els.heroPlay.disabled = episodes.length === 0
+  const data = shown(current)
+  if (!data) {
+    els.count.textContent = 'Loading the feed…'
+    els.empty.hidden = true
+    els.heroPlay.disabled = true
+  } else if (data.error) {
+    els.count.textContent = 'Feed unavailable'
+    els.empty.hidden = false
+    els.empty.textContent = "The station's feed didn't answer just now. Refresh in a moment, or listen live above."
+    els.heroPlay.disabled = true
+  } else {
+    const saved = data.archive?.saved || 0
+    els.count.textContent = episodes.length
+      ? `${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'}${saved ? ` · ${saved} saved here` : ''}`
+      : 'Nothing published yet'
+    els.empty.hidden = episodes.length > 0
+    els.empty.textContent = 'No episodes in the feed right now. Check back after the next show airs.'
+    els.heroPlay.disabled = episodes.length === 0
+  }
   markActive()
 }
 
-function renderShow(feed) {
-  const title = feed.show?.title || 'Talk In the Morning on Retro Country'
-  const shortTitle = title.split(/\s+on\s+/i)[0] || title
-  els.title.textContent = shortTitle
-  document.title = `${title} — Podcast`
+function render() {
+  renderTabs()
+  renderShow()
+  renderEpisodes()
+  reflectPlayState()
+}
 
-  const description = (feed.show?.description || '').trim()
-  if (description.length > 24) els.desc.textContent = description
-
-  if (feed.show?.cover) els.cover.src = feed.show.cover
-  if (feed.show?.link) els.live.href = feed.show.link
-
-  els.factEpisodes.textContent = String(episodes.length)
-  const latest = episodes[0]
-  els.factLatest.textContent = latest ? dateLabel(latest.publishedAt) : '—'
-  els.factRuntime.textContent = latest ? runtime(latest.durationSeconds) : '—'
+function selectShow(id) {
+  if (id === current) return
+  current = id
+  render()
 }
 
 // ---------- player wiring ----------
 
+els.tabs.addEventListener('click', (event) => {
+  const tab = event.target.closest('.show-tab')
+  if (tab) selectShow(tab.dataset.show)
+})
+
 els.toggle.addEventListener('click', () => {
   if (activeIndex < 0) {
-    playIndex(0)
+    playIndex(current, 0)
     return
   }
   if (audio.paused) audio.play().catch(() => {})
@@ -235,7 +315,9 @@ els.toggle.addEventListener('click', () => {
 })
 
 els.heroPlay.addEventListener('click', () => {
-  if (episodes.length) playIndex(activeIndex === 0 ? 0 : 0)
+  if (!currentEpisodes().length) return
+  if (playing === current && activeIndex === 0 && !audio.paused) audio.pause()
+  else playIndex(current, 0)
 })
 
 els.back.addEventListener('click', () => step(-15))
@@ -276,7 +358,8 @@ audio.addEventListener('playbackratechange', () => {
   els.speed.textContent = `${audio.playbackRate}×`
 })
 audio.addEventListener('ended', () => {
-  if (activeIndex + 1 < episodes.length) playIndex(activeIndex + 1)
+  const list = episodesFor(playing)
+  if (activeIndex + 1 < list.length) playIndex(playing, activeIndex + 1)
   else {
     audio.currentTime = 0
     setSeekBounds()
@@ -301,20 +384,23 @@ if ('mediaSession' in navigator) {
 
 // ---------- load ----------
 
-async function load() {
+async function loadShow(id) {
   try {
-    const response = await fetch('/api/feed')
+    const response = await fetch(`/api/feed?show=${encodeURIComponent(id)}`)
     if (!response.ok) throw new Error(`Feed request failed: ${response.status}`)
     const feed = await response.json()
-    archiveInfo = feed.archive || null
-    episodes = (feed.episodes || []).filter((episode) => episode.audioUrl)
-    renderShow(feed)
-    renderEpisodes()
+    shows.set(id, {
+      feed,
+      episodes: (feed.episodes || []).filter((episode) => episode.audioUrl),
+      archive: feed.archive || null,
+    })
   } catch {
-    els.count.textContent = 'Feed unavailable'
-    els.empty.hidden = false
-    els.empty.textContent = "The station's feed didn't answer just now. Refresh in a moment, or listen live above."
+    shows.set(id, { feed: null, episodes: [], archive: null, error: true })
   }
+  if (id === current) render()
+  else renderTabs()
 }
 
-load()
+render()
+loadShow('morning')
+loadShow('power-hour')
